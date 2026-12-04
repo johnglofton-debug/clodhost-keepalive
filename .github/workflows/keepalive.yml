@@ -25,21 +25,25 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Ping the ClodHost server
+      - name: Generate web traffic (homepage + health endpoint)
         run: |
           set -u
+          UA='Mozilla/5.0 (compatible; clodhost-keepalive/1.0)'
+          page=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 25 \
+            -H "User-Agent: $UA" \
+            https://aiapi.clodhost.com/ || true)
           code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 25 \
-            -H 'User-Agent: clodhost-keepalive/1.0' \
+            -H "User-Agent: $UA" \
             https://aiapi.clodhost.com/api/ping || true)
-          echo "HTTP $code"
+          echo "homepage HTTP $page, ping HTTP $code"
           if [ "$code" = "200" ]; then
             echo "Server is awake."
             exit 0
           fi
-          if [ "$code" = "503" ]; then
+          if [ "$code" = "503" ] || [ "$page" = "503" ]; then
             echo "::warning title=Server is napping::Cloudflare returned 503. Only a human visit (Turnstile) or chat activity wakes a napping server; pings cannot."
           else
-            echo "::warning title=Unexpected status::HTTP $code"
+            echo "::warning title=Unexpected status::homepage $page, ping $code"
           fi
           exit 1
 
