@@ -1,0 +1,66 @@
+name: keep-alive
+
+# Keeps the ClodHost Free server awake. Free servers nap after 30 minutes with
+# no web traffic and no chat activity; any request to the site's domain counts
+# as web traffic.
+
+on:
+  schedule:
+    # GitHub's shortest supported interval. Runs may be delayed a few minutes
+    # under load, but the gap stays below the 30-minute idle timeout.
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: keep-alive
+  cancel-in-progress: false
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Ping the ClodHost server
+        run: |
+          set -u
+          code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 25 \
+            -H 'User-Agent: clodhost-keepalive/1.0' \
+            https://aiapi.clodhost.com/api/ping || true)
+          echo "HTTP $code"
+          if [ "$code" = "200" ]; then
+            echo "Server is awake."
+            exit 0
+          fi
+          if [ "$code" = "503" ]; then
+            echo "::warning title=Server is napping::Cloudflare returned 503. Only a human visit (Turnstile) or chat activity wakes a napping server; pings cannot."
+          else
+            echo "::warning title=Unexpected status::HTTP $code"
+          fi
+          exit 1
+
+      # GitHub disables scheduled workflows after 60 days without repository
+      # activity. A heartbeat commit every 14 days keeps the schedule alive.
+      - name: Record activity to keep the schedule enabled
+        if: always()
+        run: |
+          set -e
+          now=$(date +%s)
+          last=0
+          if [ -f .last-activity ]; then
+            last=$(date -r .last-activity +%s 2>/dev/null || echo 0)
+          fi
+          if [ $((now - last)) -lt 1209600 ]; then
+            echo "Recent activity on record; nothing to commit."
+            exit 0
+          fi
+          date -u +%FT%TZ > .last-activity
+          git config user.name "clodhost-keepalive-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add .last-activity
+          git commit -m "chore: keepalive heartbeat"
+          git push
